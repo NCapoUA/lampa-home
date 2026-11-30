@@ -1,4 +1,4 @@
-/* Lampa Home UA 0.4 — UTF-8, ES5 */
+/* Lampa Home UA 0.5 — UTF-8, ES5 */
 (function () {
   'use strict';
   var L = window.Lampa;
@@ -31,96 +31,91 @@
     var prefix = 'home-ua/';
     var catalogs = {};
     var pageSize = 20;
-    var minRating = 6.5;
-    var minVotes = 50;
+    var minYear = 1990;
+    var minRating = 5.5;
+    var minVotes = 5;
+    var countries = 'US CA GB IE FR DE IT ES PT BE NL LU CH AT DK SE NO FI IS PL CZ SK HU RO BG GR HR SI RS BA ME MK AL XK EE LV LT UA MD GE MT AD MC SM LI';
+    var countryQuery = '&with_origin_country='+encodeURIComponent(countries.split(' ').join('|'));
     var today = dateKey(new Date());
     var year = Number(today.slice(0,4));
     var month = Number(today.slice(5,7));
     var season = month === 12 || (month === 1 && Number(today.slice(8)) <= 7)
-      ? ['Зимові та різдвяні фільми',['christmas',"new year's eve",'winter','snow']]
-      : month <= 2 ? ['Зимові вечори',['winter','snow']]
-      : month <= 5 ? ['Весняний настрій',['spring','spring break']]
-      : month <= 8 ? ['Літні пригоди',['summer','summer vacation']]
-      : month === 10 ? ['До Геловіну',['halloween']]
-      : ['Осінній кінозал',['autumn','thanksgiving']];
-    var recent = new Date();
-    recent.setDate(recent.getDate()-90);
-    function define(key,title,type,extra,minYear) {
+      ? ['Зимові та різдвяні фільми',['christmas','christmas eve','christmas spirit','santa claus',"new year's eve",'winter','snow','snowstorm']]
+      : month <= 2 ? ['Зимові вечори',['winter','snow','snowstorm','blizzard','ski resort','christmas']]
+      : month <= 5 ? ['Весняний настрій',['spring','spring break','easter','gardening','flower garden']]
+      : month <= 8 ? ['Літні пригоди',['summer','summer vacation','summer camp','beach vacation','road trip']]
+      : month === 10 ? ['До Геловіну',['halloween','halloween party','trick or treat','haunted house','autumn']]
+      : ['Осінній кінозал',['autumn','fall season','thanksgiving','halloween','back to school','harvest']];
+    function define(key,title,type,extra) {
       catalogs[key] = {
-        title:title, type:type, extra:extra || '', minYear:minYear || 1874,
-        rows:[], cursor:{year:year,page:1}, ended:false, waiting:[]
+        title:title, type:type, extra:extra || '', rows:[], waiting:[],
+        cursor:{year:year,page:1}, ended:false
       };
     }
     define('season',season[0],'movie');
-    define('movies','Нові фільми','movie','&without_genres=16&region=US&with_release_type=4&release_date.gte='+dateKey(recent)+'&release_date.lte='+today,recent.getFullYear());
+    define('movies','Нові фільми','movie','&without_genres=16');
     define('genres','Жанри','tiles');
     define('oscars','Фільми з «Оскаром»','awards');
-    define('series','Нові серіали','tv','&first_air_date.gte='+dateKey(recent),recent.getFullYear());
-    define('animation','Нові мультфільми','movie','&with_genres=16&region=US&with_release_type=4&release_date.gte='+dateKey(recent)+'&release_date.lte='+today,recent.getFullYear());
+    define('series','Нові серіали','tv');
+    define('animation','Нові мультфільми','movie','&with_genres=16');
     genres.forEach(function(g){
-      define('genre-'+g[0],g[1],'movie','&with_genres='+g[0]+(g[0]===35?'&without_genres=80,53,27,28,99':''));
+      define('genre-'+g[0],g[1],'movie','&with_genres='+g[0]);
     });
 
     function get(url,page,ok,fail){source.get(url,{page:page},ok,fail);}
     function seasonalKeys(ok,fail){
-      var ids=[], left=season[1].length, failed=false;
+      var ids=[], left=season[1].length;
       season[1].forEach(function(word){
         get('search/keyword?query='+encodeURIComponent(word),1,function(data){
-          (data.results||[]).forEach(function(k){if(k.name.toLowerCase()===word) ids.push(k.id);});
+          (data.results||[]).forEach(function(k){
+            if(k.name.toLowerCase()===word && ids.indexOf(k.id)<0) ids.push(k.id);
+          });
           finish();
-        },function(){failed=true;finish();});
+        },finish);
       });
       function finish(){
         if(--left) return;
-        if(failed || !ids.length) return fail();
-        catalogs.season.extra='&with_keywords='+ids.join('|');
+        if(!ids.length) return fail();
+        catalogs.season.extra='&with_keywords='+encodeURIComponent(ids.join('|'));
         ok();
       }
     }
     function discover(cat,done,fail){
       var cur=cat.cursor, tv=cat.type==='tv';
-      if(cur.year<cat.minYear){cat.ended=true;return done([]);}
+      if(cur.year<minYear){cat.ended=true;return done([]);}
       var date=tv?'first_air_date':'primary_release_date';
+      var yearKey=tv?'first_air_date_year':'primary_release_year';
       var end=cur.year===year?today:cur.year+'-12-31';
-      var base='discover/'+cat.type+'?vote_average.gte='+minRating+'&vote_count.gte='+minVotes+'&'+date+'.lte='+end+cat.extra;
-      function loadYear(y){
-        var page=y===cur.year?cur.page:1;
-        get(base+'&'+(tv?'first_air_date_year':'primary_release_year')+'='+y+'&sort_by=vote_average.desc',page,function(data){
-          var more=page<Math.min(data.total_pages||0,500);
-          cat.cursor={year:more?y:y-1,page:more?page+1:1};
-          if(cat.cursor.year<cat.minYear) cat.ended=true;
-          (data.results||[]).forEach(function(m){m.media_type=cat.type;m.source='tmdb';});
-          done(data.results||[]);
-        },fail);
-      }
-      // Recent releases can have a different regional release date from their primary year.
-      if(cur.page>1 || cat.minYear>1874) return loadYear(cur.year);
-      get(base+'&sort_by='+date+'.desc',1,function(data){
-        var first=(data.results||[])[0];
-        if(!first){
-          if(data.total_pages>0) return loadYear(cur.year);
-          cat.ended=true;
-          return done([]);
-        }
-        var y=Number((first[tv?'first_air_date':'release_date']||'').slice(0,4));
-        loadYear(y>=cat.minYear && y<=cur.year?y:cur.year);
+      var query='discover/'+cat.type+'?'+yearKey+'='+cur.year+'&'+date+'.lte='+end+
+        '&sort_by=popularity.desc&vote_average.gte='+minRating+'&vote_count.gte='+minVotes+
+        countryQuery+cat.extra;
+      get(query,cur.page,function(data){
+        var more=cur.page<Math.min(data.total_pages||0,500);
+        cat.cursor={year:more?cur.year:cur.year-1,page:more?cur.page+1:1};
+        if(cat.cursor.year<minYear) cat.ended=true;
+        var results=data.results||[];
+        results.forEach(function(m){m.media_type=cat.type;m.source='tmdb';});
+        done(results);
       },fail);
     }
     function awards(cat,done,fail){
       var y=cat.cursor.year;
-      while(y>=1900 && !winners[y]) y--;
-      if(y<1900){cat.ended=true;return done([]);}
+      while(y>=minYear && !winners[y]) y--;
+      if(y<minYear){cat.ended=true;return done([]);}
       var ids=winners[y], pos=0,complete=0,items=[],failed=false;
       function next(){
         if(failed || pos>=ids.length) return;
         get('movie/'+ids[pos++],1,function(m){
           if(failed)return;
-          if(m.vote_average>=minRating && m.vote_count>=minVotes){
+          var origins=m.origin_country||[];
+          if(!origins.length) origins=(m.production_countries||[]).map(function(c){return c.iso_3166_1;});
+          var matches=origins.some(function(c){return (' '+countries+' ').indexOf(' '+c+' ')>=0;});
+          if(matches && m.vote_average>=minRating && m.vote_count>=minVotes){
             m.media_type='movie';m.source='tmdb';items.push(m);
           }
           if(++complete===ids.length){
             cat.cursor.year=y-1;
-            items.sort(function(a,b){return b.vote_average-a.vote_average || a.id-b.id;});
+            items.sort(function(a,b){return (b.popularity||0)-(a.popularity||0) || a.id-b.id;});
             done(items);
           }else next();
         },function(){if(!failed){failed=true;fail();}});
@@ -157,9 +152,18 @@
     var originalList=source.list;
     source.list=function(params,ok,fail){
       var url=params.url||'';
-      if(url.indexOf(prefix)===0 && catalogs[url.slice(prefix.length)])
-        return list(url.slice(prefix.length),Number(params.page)||1,ok,fail);
-      return originalList.apply(this,arguments);
+      if(url.indexOf(prefix)!==0 || !catalogs[url.slice(prefix.length)])
+        return originalList.apply(this,arguments);
+      var page=Number(params.page)||1;
+      var view=params.activity && params.activity.component;
+      return list(url.slice(prefix.length),page,function(data){
+        // The category keeps the initial page count unless the source updates it.
+        if(view && !view.destroyed && typeof view.total_pages==='number') view.total_pages=data.total_pages;
+        ok(data);
+      },function(){
+        if(view && view.next_wait && params.page===page) params.page=page-1;
+        if(fail) fail();
+      });
     };
     var push=L.Activity.push;
     L.Activity.push=function(activity){
